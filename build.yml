@@ -1,0 +1,92 @@
+name: Crea APK Forgia
+
+on:
+  push:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Prepara il progetto
+        run: |
+          mkdir -p app/www app/assets
+          F=$(ls *.html | head -1)
+          cp "$F" app/www/index.html
+          cd app
+          cat > package.json <<'EOF'
+          {"name":"forgia-app","version":"1.0.0","private":true,
+           "dependencies":{"@capacitor/core":"^6.2.0","@capacitor/android":"^6.2.0","@capacitor/local-notifications":"^6.1.1","@capacitor/filesystem":"^6.0.2","@capacitor-community/keep-awake":"^5.0.1"},
+           "devDependencies":{"@capacitor/cli":"^6.2.0","@capacitor/assets":"^3.0.5"}}
+          EOF
+          cat > capacitor.config.json <<'EOF'
+          {"appId":"it.forgia.app","appName":"Forgia","webDir":"www","android":{"backgroundColor":"#f3f1ec"},
+           "plugins":{"LocalNotifications":{"smallIcon":"ic_stat_forgia","iconColor":"#ff4f1a"}}}
+          EOF
+          python3 - <<'EOF'
+          import zlib, struct
+          def png(path, w, h, px):
+              raw = b''.join(b'\x00' + b''.join(bytes(px(x, y)) for x in range(w)) for y in range(h))
+              def ch(t, d): return struct.pack('>I', len(d)) + t + d + struct.pack('>I', zlib.crc32(t + d) & 0xffffffff)
+              open(path, 'wb').write(b'\x89PNG\r\n\x1a\n' + ch(b'IHDR', struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)) + ch(b'IDAT', zlib.compress(raw, 9)) + ch(b'IEND', b''))
+          OR, INK = (255, 79, 26), (26, 10, 3)
+          R = [(22, 47, 78, 53), (24, 32, 32, 68), (68, 32, 76, 68), (16, 39, 22, 61), (78, 39, 84, 61)]
+          def icon(scale):
+              def f(x, y):
+                  u, v = x / 10.24, y / 10.24
+                  o = (100 - 100 * scale) / 2
+                  for a, b, c, d in R:
+                      if o + a * scale <= u <= o + c * scale and o + b * scale <= v <= o + d * scale: return INK
+                  return OR
+              return f
+          png('assets/icon.png', 1024, 1024, icon(1))
+          png('assets/icon-foreground.png', 1024, 1024, icon(.62))
+          png('assets/icon-background.png', 1024, 1024, lambda x, y: OR)
+          png('assets/splash.png', 1024, 1024, lambda x, y: (243, 241, 236))
+          EOF
+
+      - name: Installa e crea Android
+        run: |
+          cd app
+          npm install --no-audit --no-fund
+          npx cap add android
+          npx @capacitor/assets generate --android --iconBackgroundColor "#ff4f1a" --iconBackgroundColorDark "#ff4f1a" --splashBackgroundColor "#f3f1ec" --splashBackgroundColorDark "#0f1012" || true
+          mkdir -p android/app/src/main/res/drawable
+          cat > android/app/src/main/res/drawable/ic_stat_forgia.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
+            <path android:fillColor="#FFFFFFFF" android:pathData="M5,8h2v8h-2zM17,8h2v8h-2zM3,10h1.5v4h-1.5zM19.5,10h1.5v4h-1.5zM7,11.2h10v1.6h-10z"/>
+          </vector>
+          EOF
+          M=android/app/src/main/AndroidManifest.xml
+          for P in POST_NOTIFICATIONS WAKE_LOCK RECEIVE_BOOT_COMPLETED; do
+            grep -q "android.permission.$P" $M || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$P\" />\n</manifest>#" $M
+          done
+          npx cap sync android
+
+      - name: Compila APK
+        run: |
+          cd app/android
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          cp app/build/outputs/apk/debug/app-debug.apk ../../Forgia.apk
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Forgia v1.${{ github.run_number }}
+          body: Apri questa pagina dal telefono, tocca Forgia.apk e installalo.
+          files: Forgia.apk
