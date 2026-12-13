@@ -27,20 +27,24 @@ jobs:
           java-version: 17
 
       - name: Prepara il progetto
+        env:
+          FORGIA_API: ${{ secrets.FORGIA_API }}
         run: |
           mkdir -p app/www app/assets
           # usa il file .html caricato per ultimo (non serve cancellare i vecchi)
           F=$(for f in *.html; do echo "$(git log -1 --format=%ct -- "$f")|$f"; done | sort -n | tail -1 | cut -d"|" -f2-)
           echo "Uso: $F"
           cp "$F" app/www/index.html
+          # collega l'app al server Forgia (intelligenza artificiale, dati, abbonamento)
+          if [ -n "$FORGIA_API" ]; then sed -i "s#__FORGIA_API__#$FORGIA_API#" app/www/index.html; echo "Server: $FORGIA_API"; else echo "ATTENZIONE: segreto FORGIA_API non impostato, l'app funzionerà senza intelligenza artificiale"; fi
           cd app
           cat > package.json <<'EOF'
           {"name":"forgia-app","version":"1.0.0","private":true,
-           "dependencies":{"@capacitor/core":"^6.2.0","@capacitor/android":"^6.2.0","@capacitor/local-notifications":"^6.1.1","@capacitor/filesystem":"^6.0.2","@capacitor-community/keep-awake":"^5.0.1"},
+           "dependencies":{"@capacitor/core":"^6.2.0","@capacitor/android":"^6.2.0","@capacitor/local-notifications":"^6.1.1","@capacitor/filesystem":"^6.0.2","@capacitor-community/keep-awake":"^5.0.1","@capacitor-community/speech-recognition":"^6.0.1","@capacitor/share":"^6.0.2"},
            "devDependencies":{"@capacitor/cli":"^6.2.0","@capacitor/assets":"^3.0.5"}}
           EOF
           cat > capacitor.config.json <<'EOF'
-          {"appId":"it.forgia.app","appName":"Forgia","webDir":"www","android":{"backgroundColor":"#f3f1ec"},
+          {"appId":"it.forgia.app","appName":"Forgia","webDir":"www","android":{"backgroundColor":"#07080d"},
            "plugins":{"LocalNotifications":{"smallIcon":"ic_stat_forgia","iconColor":"#ff4f1a"}}}
           EOF
           python3 - <<'EOF'
@@ -64,13 +68,15 @@ jobs:
           png('assets/icon-background.png', 1024, 1024, lambda x, y: OR)
           png('assets/splash.png', 1024, 1024, lambda x, y: (243, 241, 236))
           EOF
+          # icona e schermata di avvio Forgia Plasma (cartella ci/ del repository)
+          for D in ../ci ..; do if [ -f $D/icon.png ] && [ -f $D/icon-foreground.png ]; then cp $D/icon.png $D/icon-foreground.png assets/; [ -f $D/icon-background.png ] && cp $D/icon-background.png assets/; [ -f $D/splash.png ] && cp $D/splash.png assets/splash.png; echo "Icona: Forgia Plasma ($D)"; break; fi; done
 
       - name: Installa e crea Android
         run: |
           cd app
           npm install --no-audit --no-fund
           npx cap add android
-          npx @capacitor/assets generate --android --iconBackgroundColor "#ff4f1a" --iconBackgroundColorDark "#ff4f1a" --splashBackgroundColor "#f3f1ec" --splashBackgroundColorDark "#0f1012" || true
+          npx @capacitor/assets generate --android --iconBackgroundColor "#07080d" --iconBackgroundColorDark "#07080d" --splashBackgroundColor "#07080d" --splashBackgroundColorDark "#07080d" || true
           mkdir -p android/app/src/main/res/drawable
           cat > android/app/src/main/res/drawable/ic_stat_forgia.xml <<'EOF'
           <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="24" android:viewportHeight="24">
@@ -78,9 +84,10 @@ jobs:
           </vector>
           EOF
           M=android/app/src/main/AndroidManifest.xml
-          for P in POST_NOTIFICATIONS WAKE_LOCK RECEIVE_BOOT_COMPLETED; do
+          for P in POST_NOTIFICATIONS WAKE_LOCK RECEIVE_BOOT_COMPLETED RECORD_AUDIO INTERNET CAMERA; do
             grep -q "android.permission.$P" $M || sed -i "s#</manifest>#    <uses-permission android:name=\"android.permission.$P\" />\n</manifest>#" $M
           done
+          grep -q "android.speech.RecognitionService" $M || sed -i "s#</manifest>#    <queries><intent><action android:name=\"android.speech.RecognitionService\" /></intent></queries>\n</manifest>#" $M
           npx cap sync android
 
       - name: Firma sempre uguale (per aggiornare senza disinstallare)
@@ -109,4 +116,3 @@ jobs:
           name: Forgia v1.${{ github.run_number }}
           body: Apri questa pagina dal telefono, tocca Forgia.apk e installalo.
           files: Forgia.apk
-          
